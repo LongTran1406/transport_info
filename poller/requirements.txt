@@ -1,0 +1,4 @@
+python-dotenv
+requests
+gtfs-realtime-bindings
+minio
