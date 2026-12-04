@@ -1,4 +1,0 @@
-dotenv
-requests
-gtfs-realtime-bindings
-minio
