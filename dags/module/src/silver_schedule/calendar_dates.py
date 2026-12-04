@@ -71,7 +71,6 @@ def transform_calendar_dates(
     df = trim_string_columns(df, string_columns)
 
     casts = {
-        "date": pl.Date,
         "exception_type": pl.Int64,
     }
 
@@ -79,6 +78,35 @@ def transform_calendar_dates(
     cast_issues = validate_castable(df, casts)
 
     df = cast_column_types(df, casts, strict=False)
+
+    # GTFS dates are YYYYMMDD strings. Polars cannot cast String to Date,
+    # so parse them with an explicit format instead.
+    date_columns = ["date"]
+
+    # Record dates that cannot be parsed before parsing turns them into null.
+    date_issues = pl.concat(
+        [
+            df.with_row_index("row_index")
+            .filter(
+                pl.col(column).is_not_null()
+                & pl.col(column).str.to_date("%Y%m%d", strict=False).is_null()
+            )
+            .select(
+                "row_index",
+                pl.format(
+                    f"Cannot parse {column} as YYYYMMDD: '{{}}'",
+                    pl.col(column),
+                ).alias("reason"),
+            )
+            for column in date_columns
+        ],
+        how="vertical",
+    )
+
+    df = df.with_columns([
+        pl.col(column).str.to_date("%Y%m%d", strict=False)
+        for column in date_columns
+    ])
 
     # --------------------------------------------------
     # 2. TRANSFORMATION
@@ -92,6 +120,7 @@ def transform_calendar_dates(
 
     validation_results = [
         cast_issues,
+        date_issues,
 
         validate_required_values(
             df,
@@ -119,9 +148,6 @@ def transform_calendar_dates(
     # --------------------------------------------------
     # 4. ADDITIONAL VALIDATION NOT COVERED
     # --------------------------------------------------
-
-    # TODO: Ensure YYYYMMDD source dates are correctly parsed into DATE.
-    # Verify whether the existing cast_column_types() supports this format.
 
     # --------------------------------------------------
     # 5. QUARANTINE

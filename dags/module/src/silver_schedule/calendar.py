@@ -93,14 +93,41 @@ def transform_calendar(
         "friday": pl.Int64,
         "saturday": pl.Int64,
         "sunday": pl.Int64,
-        "start_date": pl.Date,
-        "end_date": pl.Date,
     }
 
     # Record values that cannot be converted before casting turns them into null.
     cast_issues = validate_castable(df, casts)
 
     df = cast_column_types(df, casts, strict=False)
+
+    # GTFS dates are YYYYMMDD strings. Polars cannot cast String to Date,
+    # so parse them with an explicit format instead.
+    date_columns = ["start_date", "end_date"]
+
+    # Record dates that cannot be parsed before parsing turns them into null.
+    date_issues = pl.concat(
+        [
+            df.with_row_index("row_index")
+            .filter(
+                pl.col(column).is_not_null()
+                & pl.col(column).str.to_date("%Y%m%d", strict=False).is_null()
+            )
+            .select(
+                "row_index",
+                pl.format(
+                    f"Cannot parse {column} as YYYYMMDD: '{{}}'",
+                    pl.col(column),
+                ).alias("reason"),
+            )
+            for column in date_columns
+        ],
+        how="vertical",
+    )
+
+    df = df.with_columns([
+        pl.col(column).str.to_date("%Y%m%d", strict=False)
+        for column in date_columns
+    ])
 
     # --------------------------------------------------
     # 2. TRANSFORMATION
@@ -114,6 +141,7 @@ def transform_calendar(
 
     validation_results = [
         cast_issues,
+        date_issues,
 
         validate_required_values(
             df,
@@ -150,9 +178,6 @@ def transform_calendar(
 
     # TODO: Validate end_date >= start_date.
     # No existing building block covers cross-column date comparison.
-
-    # TODO: Ensure YYYYMMDD source dates are correctly parsed into DATE.
-    # Verify whether the existing cast_column_types() supports this format.
 
     # --------------------------------------------------
     # 5. QUARANTINE
