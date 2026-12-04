@@ -5,9 +5,27 @@ import logging
 import polars as pl
 
 from module.src.utils.cleaning import cast_column_types, normalize_empty_values, trim_string_columns
-from module.src.utils.validation import quarantine_invalid_rows, validate_allowed_values, validate_castable, validate_foreign_keys, validate_required_values, validate_unique_keys
+from module.src.utils.validation import quarantine_invalid_rows, validate_allowed_values, validate_castable, validate_foreign_keys, validate_required_values, validate_schema, validate_unique_keys
 
 logger = logging.getLogger(__name__)
+
+# Columns that must exist in the file, otherwise the run fails.
+SCHEMA_REQUIRED = [
+    "route_id",
+    "service_id",
+    "trip_id",
+]
+
+# Columns the feed may leave out. Checks on them are skipped when absent.
+SCHEMA_OPTIONAL = [
+    "shape_id",
+    "trip_headsign",
+    "direction_id",
+    "block_id",
+    "wheelchair_accessible",
+    "route_direction",
+    "trip_note",
+]
 
 
 def transform_trips(
@@ -47,6 +65,21 @@ def transform_trips(
     """
 
     # --------------------------------------------------
+    # 0. SCHEMA CHECK
+    # --------------------------------------------------
+
+    schema = validate_schema(df, SCHEMA_REQUIRED, SCHEMA_OPTIONAL)
+
+    if schema["missing_optional"]:
+        logger.info(
+            "trips: optional columns not in feed: %s",
+            schema["missing_optional"],
+        )
+
+    # Only check values in columns that exist.
+    required_columns = [c for c in required_columns if c in df.columns]
+
+    # --------------------------------------------------
     # 1. CLEANING
     # --------------------------------------------------
 
@@ -64,6 +97,9 @@ def transform_trips(
         "direction_id": pl.Int64,
         "wheelchair_accessible": pl.Int64,
     }
+
+    # Skip optional columns the feed left out.
+    casts = {c: t for c, t in casts.items() if c in df.columns}
 
     # Record values that cannot be converted before casting turns them into null.
     cast_issues = validate_castable(df, casts)
@@ -89,6 +125,12 @@ def transform_trips(
         how="vertical",
     ).unique()
 
+    allowed_values = {
+        "direction_id": [0, 1],
+        "wheelchair_accessible": [1, 2],
+    }
+    allowed_values = {c: v for c, v in allowed_values.items() if c in df.columns}
+
     validation_results = [
         cast_issues,
 
@@ -104,10 +146,7 @@ def transform_trips(
 
         validate_allowed_values(
             df,
-            {
-                "direction_id": [0, 1],
-                "wheelchair_accessible": [1, 2],
-            },
+            allowed_values,
         ),
 
         validate_foreign_keys(
@@ -123,14 +162,17 @@ def transform_trips(
             service_reference_df,
             "service_id",
         ),
-
-        validate_foreign_keys(
-            df,
-            "shape_id",
-            valid_shapes_df,
-            "shape_id",
-        ),
     ]
+
+    if "shape_id" in df.columns:
+        validation_results.append(
+            validate_foreign_keys(
+                df,
+                "shape_id",
+                valid_shapes_df,
+                "shape_id",
+            )
+        )
 
     if "trip_note" in df.columns:
         validation_results.append(
@@ -159,9 +201,6 @@ def transform_trips(
 
     # TODO: Validate route_direction against TfNSW Wayfinding requirements.
     # No existing building block covers Wayfinding validation.
-
-    # TODO: Required-column presence checking.
-    # Not included in the specified trips processing flow.
 
     # --------------------------------------------------
     # 5. QUARANTINE

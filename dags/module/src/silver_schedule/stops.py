@@ -5,9 +5,24 @@ import logging
 import polars as pl
 
 from module.src.utils.cleaning import cast_column_types, normalize_empty_values, trim_string_columns
-from module.src.utils.validation import quarantine_invalid_rows, validate_allowed_values, validate_castable, validate_foreign_keys, validate_numeric_ranges, validate_required_values, validate_unique_keys
+from module.src.utils.validation import quarantine_invalid_rows, validate_allowed_values, validate_castable, validate_foreign_keys, validate_numeric_ranges, validate_required_values, validate_schema, validate_unique_keys
 
 logger = logging.getLogger(__name__)
+
+# Columns that must exist in the file, otherwise the run fails.
+SCHEMA_REQUIRED = [
+    "stop_id",
+    "stop_name",
+    "stop_lat",
+    "stop_lon",
+]
+
+# Columns the feed may leave out. Checks on them are skipped when absent.
+SCHEMA_OPTIONAL = [
+    "location_type",
+    "wheelchair_boarding",
+    "parent_station",
+]
 
 
 def transform_stops(
@@ -31,6 +46,21 @@ def transform_stops(
     """
 
     # --------------------------------------------------
+    # 0. SCHEMA CHECK
+    # --------------------------------------------------
+
+    schema = validate_schema(df, SCHEMA_REQUIRED, SCHEMA_OPTIONAL)
+
+    if schema["missing_optional"]:
+        logger.info(
+            "stops: optional columns not in feed: %s",
+            schema["missing_optional"],
+        )
+
+    # Only check values in columns that exist.
+    required_columns = [c for c in required_columns if c in df.columns]
+
+    # --------------------------------------------------
     # 1. CLEANING
     # --------------------------------------------------
 
@@ -51,6 +81,9 @@ def transform_stops(
         "wheelchair_boarding": pl.Int64,
     }
 
+    # Skip optional columns the feed left out.
+    casts = {c: t for c, t in casts.items() if c in df.columns}
+
     # Record values that cannot be converted before casting turns them into null.
     cast_issues = validate_castable(df, casts)
 
@@ -65,6 +98,12 @@ def transform_stops(
     # --------------------------------------------------
     # 3. VALIDATION
     # --------------------------------------------------
+
+    allowed_values = {
+        "location_type": [0, 1, 2, 3, 4],
+        "wheelchair_boarding": [0, 1, 2],
+    }
+    allowed_values = {c: v for c, v in allowed_values.items() if c in df.columns}
 
     validation_results = [
         cast_issues,
@@ -81,14 +120,7 @@ def transform_stops(
 
         validate_allowed_values(
             df,
-            {
-                "location_type": [0, 1, 2, 3, 4],
-                **(
-                    {"wheelchair_boarding": [0, 1, 2]}
-                    if "wheelchair_boarding" in df.columns
-                    else {}
-                ),
-            },
+            allowed_values,
         ),
 
         validate_numeric_ranges(

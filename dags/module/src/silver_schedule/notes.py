@@ -5,9 +5,18 @@ import logging
 import polars as pl
 
 from module.src.utils.cleaning import normalize_empty_values, trim_string_columns
-from module.src.utils.validation import quarantine_invalid_rows, validate_required_values, validate_unique_keys
+from module.src.utils.validation import quarantine_invalid_rows, validate_required_values, validate_schema, validate_unique_keys
 
 logger = logging.getLogger(__name__)
+
+# Columns that must exist in the file, otherwise the run fails.
+SCHEMA_REQUIRED = [
+    "note_id",
+    "note_text",
+]
+
+# Columns the feed may leave out. Checks on them are skipped when absent.
+SCHEMA_OPTIONAL = []
 
 
 def transform_notes(
@@ -29,6 +38,21 @@ def transform_notes(
             - Valid notes records.
             - Quarantined notes records with rejection reasons.
     """
+
+    # --------------------------------------------------
+    # 0. SCHEMA CHECK
+    # --------------------------------------------------
+
+    schema = validate_schema(df, SCHEMA_REQUIRED, SCHEMA_OPTIONAL)
+
+    if schema["missing_optional"]:
+        logger.info(
+            "notes: optional columns not in feed: %s",
+            schema["missing_optional"],
+        )
+
+    # Only check values in columns that exist.
+    required_columns = [c for c in required_columns if c in df.columns]
 
     # --------------------------------------------------
     # 1. CLEANING

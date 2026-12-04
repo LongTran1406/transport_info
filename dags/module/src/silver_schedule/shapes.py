@@ -5,9 +5,22 @@ import logging
 import polars as pl
 
 from module.src.utils.cleaning import cast_column_types, normalize_empty_values, trim_string_columns
-from module.src.utils.validation import quarantine_invalid_rows, validate_castable, validate_numeric_ranges, validate_required_values, validate_sequence_order, validate_unique_keys
+from module.src.utils.validation import quarantine_invalid_rows, validate_castable, validate_numeric_ranges, validate_required_values, validate_schema, validate_sequence_order, validate_unique_keys
 
 logger = logging.getLogger(__name__)
+
+# Columns that must exist in the file, otherwise the run fails.
+SCHEMA_REQUIRED = [
+    "shape_id",
+    "shape_pt_lat",
+    "shape_pt_lon",
+    "shape_pt_sequence",
+]
+
+# Columns the feed may leave out. Checks on them are skipped when absent.
+SCHEMA_OPTIONAL = [
+    "shape_dist_traveled",
+]
 
 
 def transform_shapes(
@@ -33,6 +46,21 @@ def transform_shapes(
     """
 
     # --------------------------------------------------
+    # 0. SCHEMA CHECK
+    # --------------------------------------------------
+
+    schema = validate_schema(df, SCHEMA_REQUIRED, SCHEMA_OPTIONAL)
+
+    if schema["missing_optional"]:
+        logger.info(
+            "shapes: optional columns not in feed: %s",
+            schema["missing_optional"],
+        )
+
+    # Only check values in columns that exist.
+    required_columns = [c for c in required_columns if c in df.columns]
+
+    # --------------------------------------------------
     # 1. CLEANING
     # --------------------------------------------------
 
@@ -53,6 +81,9 @@ def transform_shapes(
         "shape_dist_traveled": pl.Float64,
     }
 
+    # Skip optional columns the feed left out.
+    casts = {c: t for c, t in casts.items() if c in df.columns}
+
     # Record values that cannot be converted before casting turns them into null.
     cast_issues = validate_castable(df, casts)
 
@@ -67,6 +98,14 @@ def transform_shapes(
     # --------------------------------------------------
     # 3. VALIDATION
     # --------------------------------------------------
+
+    numeric_ranges = {
+        "shape_pt_lat": (-90, 90),
+        "shape_pt_lon": (-180, 180),
+        "shape_pt_sequence": (0, None),
+        "shape_dist_traveled": (0, None),
+    }
+    numeric_ranges = {c: r for c, r in numeric_ranges.items() if c in df.columns}
 
     validation_results = [
         cast_issues,
@@ -83,12 +122,7 @@ def transform_shapes(
 
         validate_numeric_ranges(
             df,
-            {
-                "shape_pt_lat": (-90, 90),
-                "shape_pt_lon": (-180, 180),
-                "shape_pt_sequence": (0, None),
-                "shape_dist_traveled": (0, None),
-            },
+            numeric_ranges,
         ),
 
         validate_sequence_order(
@@ -96,13 +130,16 @@ def transform_shapes(
             ["shape_id"],
             "shape_pt_sequence",
         ),
-
-        validate_sequence_order(
-            df,
-            ["shape_id"],
-            "shape_dist_traveled",
-        ),
     ]
+
+    if "shape_dist_traveled" in df.columns:
+        validation_results.append(
+            validate_sequence_order(
+                df,
+                ["shape_id"],
+                "shape_dist_traveled",
+            )
+        )
 
     validation_results = pl.concat(
         validation_results,

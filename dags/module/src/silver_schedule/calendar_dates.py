@@ -5,9 +5,19 @@ import logging
 import polars as pl
 
 from module.src.utils.cleaning import cast_column_types, normalize_empty_values, trim_string_columns
-from module.src.utils.validation import quarantine_invalid_rows, validate_allowed_values, validate_castable, validate_required_values, validate_unique_keys
+from module.src.utils.validation import quarantine_invalid_rows, validate_allowed_values, validate_castable, validate_required_values, validate_schema, validate_unique_keys
 
 logger = logging.getLogger(__name__)
+
+# Columns that must exist in the file, otherwise the run fails.
+SCHEMA_REQUIRED = [
+    "service_id",
+    "date",
+    "exception_type",
+]
+
+# Columns the feed may leave out. Checks on them are skipped when absent.
+SCHEMA_OPTIONAL = []
 
 
 def transform_calendar_dates(
@@ -30,6 +40,21 @@ def transform_calendar_dates(
             - Valid calendar_dates records.
             - Quarantined calendar_dates records with rejection reasons.
     """
+
+    # --------------------------------------------------
+    # 0. SCHEMA CHECK
+    # --------------------------------------------------
+
+    schema = validate_schema(df, SCHEMA_REQUIRED, SCHEMA_OPTIONAL)
+
+    if schema["missing_optional"]:
+        logger.info(
+            "calendar_dates: optional columns not in feed: %s",
+            schema["missing_optional"],
+        )
+
+    # Only check values in columns that exist.
+    required_columns = [c for c in required_columns if c in df.columns]
 
     # --------------------------------------------------
     # 1. CLEANING
@@ -97,9 +122,6 @@ def transform_calendar_dates(
 
     # TODO: Ensure YYYYMMDD source dates are correctly parsed into DATE.
     # Verify whether the existing cast_column_types() supports this format.
-
-    # TODO: Required-column presence checking.
-    # Not included in the specified calendar_dates processing flow.
 
     # --------------------------------------------------
     # 5. QUARANTINE
