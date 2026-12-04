@@ -5,7 +5,7 @@ import logging
 import polars as pl
 
 from module.src.utils.cleaning import cast_column_types, normalize_empty_values, trim_string_columns
-from module.src.utils.validation import quarantine_invalid_rows, validate_allowed_values, validate_foreign_keys, validate_required_values, validate_unique_keys
+from module.src.utils.validation import quarantine_invalid_rows, validate_allowed_values, validate_castable, validate_foreign_keys, validate_required_values, validate_unique_keys
 
 logger = logging.getLogger(__name__)
 
@@ -52,12 +52,14 @@ def transform_routes(
 
     df = trim_string_columns(df, string_columns)
 
-    df = cast_column_types(
-        df,
-        {
-            "route_type": pl.Int64,
-        },
-    )
+    casts = {
+        "route_type": pl.Int64,
+    }
+
+    # Record values that cannot be converted before casting turns them into null.
+    cast_issues = validate_castable(df, casts)
+
+    df = cast_column_types(df, casts, strict=False)
 
     # --------------------------------------------------
     # 2. TRANSFORMATION
@@ -70,6 +72,8 @@ def transform_routes(
     # --------------------------------------------------
 
     validation_results = [
+        cast_issues,
+
         validate_required_values(
             df,
             required_columns,

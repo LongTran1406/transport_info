@@ -5,7 +5,7 @@ import logging
 import polars as pl
 
 from module.src.utils.cleaning import cast_column_types, normalize_empty_values, trim_string_columns
-from module.src.utils.validation import quarantine_invalid_rows, validate_allowed_values, validate_foreign_keys, validate_gtfs_times, validate_numeric_ranges, validate_required_values, validate_sequence_order, validate_unique_keys
+from module.src.utils.validation import quarantine_invalid_rows, validate_allowed_values, validate_castable, validate_foreign_keys, validate_gtfs_times, validate_numeric_ranges, validate_required_values, validate_sequence_order, validate_unique_keys
 
 logger = logging.getLogger(__name__)
 
@@ -56,16 +56,18 @@ def transform_stop_times(
 
     df = trim_string_columns(df, string_columns)
 
-    df = cast_column_types(
-        df,
-        {
-            "stop_sequence": pl.Int64,
-            "pickup_type": pl.Int64,
-            "drop_off_type": pl.Int64,
-            "shape_dist_traveled": pl.Float64,
-            "timepoint": pl.Int64,
-        },
-    )
+    casts = {
+        "stop_sequence": pl.Int64,
+        "pickup_type": pl.Int64,
+        "drop_off_type": pl.Int64,
+        "shape_dist_traveled": pl.Float64,
+        "timepoint": pl.Int64,
+    }
+
+    # Record values that cannot be converted before casting turns them into null.
+    cast_issues = validate_castable(df, casts)
+
+    df = cast_column_types(df, casts, strict=False)
 
     # --------------------------------------------------
     # 2. TRANSFORMATION
@@ -78,6 +80,8 @@ def transform_stop_times(
     # --------------------------------------------------
 
     validation_results = [
+        cast_issues,
+
         validate_required_values(
             df,
             required_columns,

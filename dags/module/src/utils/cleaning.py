@@ -62,6 +62,7 @@ def trim_string_columns(
 def cast_column_types(
     df: pl.DataFrame,
     type_mapping: Mapping[str, Any],
+    strict: bool = True,
 ) -> pl.DataFrame:
     """
     Cast columns to their expected Polars data types.
@@ -71,6 +72,9 @@ def cast_column_types(
         type_mapping (Mapping[str, Any]): Mapping of column names to
             target Polars data types, e.g.
             {"latitude": pl.Float64, "timestamp": pl.Int64}.
+        strict (bool): If True, raise when a value cannot be converted.
+            If False, values that cannot be converted become null.
+            Use validate_castable() first to record which rows failed.
 
     Returns:
         pl.DataFrame: A new DataFrame with converted column types.
@@ -85,7 +89,7 @@ def cast_column_types(
         raise ValueError(f"Missing columns: {sorted(missing)}")
 
     return df.with_columns([
-        pl.col(column).cast(dtype, strict=True)
+        pl.col(column).cast(dtype, strict=strict)
         for column, dtype in type_mapping.items()
     ])
 

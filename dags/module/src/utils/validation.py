@@ -92,6 +92,62 @@ def validate_required_values(
     return pl.concat(issues, how="vertical")
 
 
+def validate_castable(
+    df: pl.DataFrame,
+    type_mapping: Mapping[str, Any],
+) -> pl.DataFrame:
+    """
+    Identify rows whose values cannot be converted to the target type.
+
+    Run this on the uncast DataFrame, before cast_column_types(strict=False),
+    so the original value can be reported in the reason.
+
+    Args:
+        df (pl.DataFrame): Input DataFrame to validate.
+        type_mapping (Mapping[str, Any]): Mapping of column names to
+            target Polars data types, as passed to cast_column_types().
+
+    Returns:
+        pl.DataFrame: Validation issues containing row_index and reason.
+    """
+    missing = set(type_mapping) - set(df.columns)
+
+    if missing:
+        raise ValueError(f"Missing columns: {sorted(missing)}")
+
+    issues = []
+
+    indexed_df = df.with_row_index("__row_index")
+
+    for column, dtype in type_mapping.items():
+        invalid_rows = (
+            indexed_df
+            .filter(
+                pl.col(column).is_not_null()
+                & pl.col(column).cast(dtype, strict=False).is_null()
+            )
+            .select(
+                pl.col("__row_index").alias("row_index"),
+                pl.format(
+                    f"Cannot cast {column} to {dtype}: '{{}}'",
+                    pl.col(column).cast(pl.String),
+                ).alias("reason"),
+            )
+        )
+
+        issues.append(invalid_rows)
+
+    if not issues:
+        return pl.DataFrame(
+            schema={
+                "row_index": pl.UInt32,
+                "reason": pl.String,
+            }
+        )
+
+    return pl.concat(issues, how="vertical")
+
+
 def validate_allowed_values(
     df: pl.DataFrame,
     allowed_values: Mapping[str, Sequence[Any]],
