@@ -1,15 +1,17 @@
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: airflow
     volumes:
-      - ./data/postgres:/var/lib/postgresql/data 
+      - ${DATA_DIR:-./data}/postgres:/var/lib/postgresql/data
 
   airflow:
-    image: apache/airflow:2.10.5
+    image: ttlong1406/sti-airflow:v1
+    restart: unless-stopped
     depends_on:
       - postgres
     environment:
@@ -20,15 +22,11 @@ services:
       AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
     env_file:
       - .env
-    volumes:
-      - ./dags:/opt/airflow/dags
-      - ./requirements.txt:/requirements.txt
     ports:
       - "127.0.0.1:8080:8080"
     command: >
       bash -c "
         set -e
-        pip install --no-cache-dir -r /requirements.txt
         airflow db migrate
         airflow users create --username admin --password \"$$AIRFLOW_ADMIN_PASSWORD\" --firstname Admin --lastname Admin --role Admin --email admin@example.com || true
         airflow scheduler &
@@ -37,6 +35,7 @@ services:
 
   minio:
     image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z
+    restart: unless-stopped
     ports:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"
@@ -45,7 +44,7 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     command: server /data --console-address ":9001"
     volumes:
-      - ./data/minio:/data
+      - ${DATA_DIR:-./data}/minio:/data
     healthcheck:
       test: ["CMD", "silo", "healthcheck", "ready"]
       interval: 10s
@@ -65,36 +64,26 @@ services:
       - -c
       - |
         echo "Connecting to MinIO..."
-
         until mcli alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"; do
           sleep 2
         done
-
-        echo "MinIO alias configured."
-
         until mcli ls local >/dev/null 2>&1; do
           echo "Waiting for S3 API..."
           sleep 2
         done
-
-        for bucket in bronze silver gold; do
+        for bucket in bronze silver quarantine gold; do
           mcli mb --ignore-existing "local/$$bucket"
         done
-
-        for bucket in bronze silver gold; do
+        for bucket in bronze silver quarantine gold; do
           mcli ilm rule add "local/$$bucket" --expire-days 30
         done
-
         echo "Bucket setup completed."
-  
+
   bronze-realtime-poller:
-    image: python:3.12-slim
-    working_dir: /app
+    image: ttlong1406/sti-poller:v1
+    restart: always
+    depends_on:
+      minio:
+        condition: service_healthy
     env_file:
       - .env
-    volumes:
-      - ./dags/module/bronze_realtime_ingestion.py:/app/bronze_realtime_ingestion.py
-    command: >
-      bash -c "pip install --no-cache-dir requests python-dotenv gtfs-realtime-bindings minio &&
-              python -u bronze_realtime_ingestion.py"
-    restart: always
