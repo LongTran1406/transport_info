@@ -42,7 +42,6 @@ def transform_trips(
         "shape_id",
         "trip_headsign",
         "direction_id",
-        "block_id",
         "wheelchair_accessible",
         "route_direction",
     ],
