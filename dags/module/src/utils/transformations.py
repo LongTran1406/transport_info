@@ -36,21 +36,77 @@ def flatten_vehicle_positions(
             "entity_id": entity.id,
             "trip_id": trip.trip_id,
             "route_id": trip.route_id,
+            "direction_id": (
+                trip.direction_id
+                if trip.HasField("direction_id")
+                else None
+            ),
             "start_date": trip.start_date,
             "start_time": trip.start_time,
+            "schedule_relationship": (
+                trip.schedule_relationship
+                if trip.HasField("schedule_relationship")
+                else None
+            ),
             "vehicle_id": vehicle.id,
-            "latitude": position.latitude,
-            "longitude": position.longitude,
-            "bearing": position.bearing,
-            "speed": position.speed,
-            "current_stop_sequence": vehicle_position.current_stop_sequence,
-            "current_status": vehicle_position.current_status,
-            "timestamp": vehicle_position.timestamp,
-            "congestion_level": vehicle_position.congestion_level,
-            "occupancy_status": vehicle_position.occupancy_status,
+            "latitude": (
+                position.latitude
+                if vehicle_position.HasField("position")
+                else None
+            ),
+            "longitude": (
+                position.longitude
+                if vehicle_position.HasField("position")
+                else None
+            ),
+            "bearing": (
+                position.bearing
+                if vehicle_position.HasField("position")
+                and position.HasField("bearing")
+                else None
+            ),
+            "speed": (
+                position.speed
+                if vehicle_position.HasField("position")
+                and position.HasField("speed")
+                else None
+            ),
+            "current_stop_sequence": (
+                vehicle_position.current_stop_sequence
+                if vehicle_position.HasField("current_stop_sequence")
+                else None
+            ),
+            "stop_id": (
+                vehicle_position.stop_id
+                if vehicle_position.HasField("stop_id")
+                else None
+            ),
+            "current_status": (
+                vehicle_position.current_status
+                if vehicle_position.HasField("current_status")
+                else None
+            ),
+            "timestamp": (
+                vehicle_position.timestamp
+                if vehicle_position.HasField("timestamp")
+                else None
+            ),
+            "congestion_level": (
+                vehicle_position.congestion_level
+                if vehicle_position.HasField("congestion_level")
+                else None
+            ),
+            "occupancy_status": (
+                vehicle_position.occupancy_status
+                if vehicle_position.HasField("occupancy_status")
+                else None
+            ),
         })
 
-    return pl.DataFrame(records)
+    # Infer column types from every record, not just the first 100.
+    # A field can be empty in the first 100 entities and set later,
+    # which otherwise fails with "could not append value".
+    return pl.DataFrame(records, infer_schema_length=None)
 
 
 def flatten_trip_updates(
@@ -102,26 +158,43 @@ def flatten_trip_updates(
                 "start_date": trip.start_date,
                 "start_time": trip.start_time,
                 "vehicle_id": vehicle.id,
-                "timestamp": trip_update.timestamp,
-                "delay": trip_update.delay,
+                "trip_timestamp": (
+                    trip_update.timestamp
+                    if trip_update.HasField("timestamp")
+                    else None
+                ),
+                "trip_delay_seconds": (
+                    trip_update.delay
+                    if trip_update.HasField("delay")
+                    else None
+                ),
                 "stop_id": stop_update.stop_id,
-                "stop_sequence": stop_update.stop_sequence,
-                "schedule_relationship": stop_update.schedule_relationship,
+                "stop_sequence": (
+                    stop_update.stop_sequence
+                    if stop_update.HasField("stop_sequence")
+                    else None
+                ),
+                "stop_schedule_relationship": stop_update.schedule_relationship,
                 "arrival_time": arrival_time,
-                "arrival_delay": (
+                "arrival_delay_seconds": (
                     stop_update.arrival.delay
                     if stop_update.HasField("arrival")
+                    and stop_update.arrival.HasField("delay")
                     else None
                 ),
                 "departure_time": departure_time,
-                "departure_delay": (
+                "departure_delay_seconds": (
                     stop_update.departure.delay
                     if stop_update.HasField("departure")
+                    and stop_update.departure.HasField("delay")
                     else None
                 ),
             })
 
-    return pl.DataFrame(records)
+    # Infer column types from every record, not just the first 100.
+    # A field can be empty in the first 100 stop updates and set later,
+    # which otherwise fails with "could not append value".
+    return pl.DataFrame(records, infer_schema_length=None)
 
 
 def derive_missing_direction_id(
