@@ -12,6 +12,7 @@ from google.transit import gtfs_realtime_pb2
 from module.src.silver_realtime.vehicle_positions import transform_vehicle_positions
 from module.src.silver_realtime.trip_updates import transform_trip_updates
 from module.src.utils.transformations import flatten_trip_updates, flatten_vehicle_positions
+from module.src.utils.schedule_run import select_schedule_run_id
 
 from datetime import datetime, timezone
 from airflow.operators.python import get_current_context
@@ -92,48 +93,11 @@ def transform_silver_realtime() -> None:
         # 1. FIND SILVER SCHEDULE RUN AT OR BEFORE TRIGGER TIME
         # --------------------------------------------------
 
-        objects = minio_client.list_objects(
+        schedule_run_id = select_schedule_run_id(
+            minio_client,
             SILVER_BUCKET,
-            prefix=SCHEDULE_PREFIX,
-            recursive=True
-        )
-
-        matching_schedule_runs = []
-
-        for obj in objects:
-
-            # Use trips.parquet to identify each Silver schedule run.
-            if not obj.object_name.endswith("/trips.parquet"):
-                continue
-
-            if "run_id=" not in obj.object_name:
-                continue
-
-            # Example:
-            # gtfs/schedule/run_id=20261204_100000/trips.parquet
-            # Result: 20261204_100000
-            object_run_id = obj.object_name.split("run_id=", 1)[1].split("/", 1)[0]
-
-            # run_id is the UTC time the Bronze schedule ZIP was fetched,
-            # formatted YYYYMMDD_HHMMSS (see bronze_schedule_ingestion.py).
-            object_time = datetime.strptime(
-                object_run_id,
-                "%Y%m%d_%H%M%S"
-            ).replace(tzinfo=timezone.utc)
-
-            # Keep only schedule runs at or before the trigger time.
-            if object_time <= trigger_time:
-                matching_schedule_runs.append((object_time, object_run_id))
-
-        if not matching_schedule_runs:
-            raise FileNotFoundError(
-                "No Silver schedule run found at or before the trigger time."
-            )
-
-        # Select the latest Silver schedule run.
-        _, schedule_run_id = max(
-            matching_schedule_runs,
-            key=lambda item: item[0]
+            SCHEDULE_PREFIX,
+            trigger_time,
         )
 
         logger.info("Selected Silver schedule run_id: %s", schedule_run_id)
