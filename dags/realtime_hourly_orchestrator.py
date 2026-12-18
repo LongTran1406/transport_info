@@ -1,4 +1,4 @@
-"""Airflow DAG for silver real-time transformation."""
+"""Airflow DAG for the hourly realtime pipeline: Silver, then Gold."""
 
 import os
 from datetime import timedelta
@@ -14,14 +14,14 @@ from module.gold_transformation import (
 )
 
 with DAG(
-    "silver_realtime_transformation",
+    "realtime_hourly_pipeline",
     schedule_interval="0 * * * *",
-    # First hour of continuous Bronze realtime data on this server,
-    # in Sydney time, e.g. "2026-12-04T01:00". Set per environment in .env.
-    # Catch-up creates one run per hour from here, so do not set this
-    # earlier than the Bronze data, or those runs fail with no files.
+    # First hour this DAG processes, in Sydney time, e.g. "2026-12-04T01:00".
+    # Set per environment in .env. Catch-up creates one run per hour from
+    # here, so do not set this earlier than the Bronze data, or those runs
+    # fail with no files.
     start_date=pendulum.parse(
-        os.environ["SILVER_REALTIME_START_DATE"],
+        os.environ["REALTIME_PIPELINE_START_DATE"],
         tz="Australia/Sydney",
     ),
     # Run every missed hour after downtime, one hour at a time, oldest first.

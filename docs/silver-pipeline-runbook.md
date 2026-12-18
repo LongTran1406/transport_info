@@ -6,7 +6,7 @@ data the first time, and you never have to clean up runs by hand.
 | DAG | Schedule (Sydney) | Each run processes |
 |---|---|---|
 | `silver_schedule_transformation` | daily 06:00 | the latest Bronze schedule ZIP fetched in the previous 06:00 → 06:00 window |
-| `silver_realtime_transformation` | hourly at :00 | all Bronze realtime files from the previous hour, checked against the newest Silver schedule |
+| `realtime_hourly_pipeline` | hourly at :00 | all Bronze realtime files from the previous hour, checked against the newest Silver schedule; then rebuilds the Gold tables for the service days in that hour |
 
 Realtime depends on schedule: every realtime run needs a Silver schedule run
 with non-empty `trips`, `routes` and `stops`, or it fails.
@@ -58,13 +58,13 @@ Take the first `date=…/hour=…` from which data is continuous and convert tha
 UTC hour to Sydney time.
 
 Example: `date=2026-12-03/hour=14` = 2026-12-04 01:00 Sydney
-→ `SILVER_REALTIME_START_DATE=2026-12-04T01:00`.
+→ `REALTIME_PIPELINE_START_DATE=2026-12-04T01:00`.
 
 ### 2. Set `.env`
 
 ```
 SILVER_SCHEDULE_START_DATE=<from step 1>
-SILVER_REALTIME_START_DATE=<from step 1>
+REALTIME_PIPELINE_START_DATE=<from step 1>
 ```
 
 If either is missing, the DAG shows an import error (`KeyError`) in the UI.
@@ -84,7 +84,7 @@ docker compose up -d --build
 
 ### 4. Pause realtime before it starts
 
-In the Airflow UI, switch **off** `silver_realtime_transformation`. New DAGs
+In the Airflow UI, switch **off** `realtime_hourly_pipeline`. New DAGs
 start unpaused (`DAGS_ARE_PAUSED_AT_CREATION=false`), so do this immediately.
 
 ### 5. Let schedule catch up and check it
@@ -105,7 +105,7 @@ A green run can still have quarantined everything. If any valid table has
 
 ### 6. Unpause realtime
 
-Switch `silver_realtime_transformation` back **on**. It processes every hour
+Switch `realtime_hourly_pipeline` back **on**. It processes every hour
 from its start date, one at a time, oldest first, then continues hourly.
 
 Hours with no Bronze files fail with `No Bronze realtime files for this data
@@ -135,7 +135,7 @@ Pick the run by its **Data interval start**, not its run ID.
 
 ```
 docker compose exec airflow airflow tasks clear silver_schedule_transformation -s <interval start UTC> -e <interval start UTC> --yes
-docker compose exec airflow airflow tasks clear silver_realtime_transformation -s <first interval start UTC> -e <last interval start UTC> --only-failed --yes
+docker compose exec airflow airflow tasks clear realtime_hourly_pipeline -s <first interval start UTC> -e <last interval start UTC> --only-failed --yes
 ```
 
 `-s`/`-e` are interval **starts** in UTC — the date in a scheduled run ID such
