@@ -421,6 +421,7 @@ def build_gold_route_daily_delay() -> None:
             "timestamp",
             "latitude",
             "longitude",
+            "bearing",
         ],
         # Order must match transform_route_daily_delay's arguments.
         schedule_columns={
