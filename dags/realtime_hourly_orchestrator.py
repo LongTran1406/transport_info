@@ -29,6 +29,8 @@ with DAG(
     max_active_runs=1,
     # One task at a time, so the Gold tasks run one after another and never
     # use memory at the same time as each other or as Silver.
+    # The tasks also use the heavy_tasks pool (1 slot), shared with the ML
+    # DAG, so they never run at the same time as an ML task either.
     max_active_tasks=1,
     dagrun_timeout=timedelta(minutes=60),
 ) as dag:
@@ -36,21 +38,25 @@ with DAG(
     silver_realtime_transformation_task = PythonOperator(
         task_id="silver_realtime_transformation",
         python_callable=transform_silver_realtime,
+        pool="heavy_tasks",
     )
 
     gold_route_daily_trips_task = PythonOperator(
         task_id="gold_route_daily_trips",
         python_callable=build_gold_route_daily_trips,
+        pool="heavy_tasks",
     )
 
     gold_route_daily_occupancy_task = PythonOperator(
         task_id="gold_route_daily_occupancy",
         python_callable=build_gold_route_daily_occupancy,
+        pool="heavy_tasks",
     )
 
     gold_route_daily_delay_task = PythonOperator(
         task_id="gold_route_daily_delay",
         python_callable=build_gold_route_daily_delay,
+        pool="heavy_tasks",
     )
 
     # Each Gold task needs only Silver to succeed, so one Gold failure does

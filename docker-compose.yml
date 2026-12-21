@@ -28,6 +28,7 @@ services:
       bash -c "
         set -e
         airflow db migrate
+        airflow pools set heavy_tasks 1 \"Heavy Silver, Gold and ML tasks, one at a time to limit memory\"
         airflow users create --username admin --password \"$$AIRFLOW_ADMIN_PASSWORD\" --firstname Admin --lastname Admin --role Admin --email admin@example.com || true
         airflow scheduler &
         exec airflow webserver
