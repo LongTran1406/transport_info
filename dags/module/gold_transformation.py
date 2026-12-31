@@ -14,6 +14,8 @@ from airflow.operators.python import get_current_context
 from module.src.gold.dim_route import transform_dim_route
 from module.src.gold.dim_stop import transform_dim_stop
 from module.src.gold.dim_date import transform_dim_date
+from module.src.gold.fact_trip import transform_fact_trip
+from module.src.gold.fact_stop_arrival import transform_fact_stop_arrival
 from module.src.gold.route_daily_trips import transform_route_daily_trips
 from module.src.gold.route_daily_occupancy import transform_route_daily_occupancy
 from module.src.gold.route_daily_delay import transform_route_daily_delay
@@ -438,6 +440,53 @@ def build_gold_route_daily_delay() -> None:
             "routes": ["route_id", "route_short_name", "route_long_name"],
         },
         transform=transform_route_daily_delay,
+    )
+
+
+def build_gold_fact_trip() -> None:
+    """Airflow task: rebuild gold fact_trip."""
+
+    build_gold_table(
+        table_name="fact_trip",
+        vehicle_positions_columns=[
+            "start_date",
+            "trip_id",
+            "route_id",
+            "direction_id",
+            "start_time",
+            "vehicle_id",
+            "timestamp",
+            "occupancy_status",
+        ],
+        schedule_columns={
+            "trips": ["trip_id", "trip_headsign"],
+        },
+        transform=transform_fact_trip,
+    )
+
+
+def build_gold_fact_stop_arrival() -> None:
+    """Airflow task: rebuild gold fact_stop_arrival."""
+
+    build_gold_table(
+        table_name="fact_stop_arrival",
+        vehicle_positions_columns=[
+            "start_date",
+            "route_id",
+            "trip_id",
+            "vehicle_id",
+            "timestamp",
+            "latitude",
+            "longitude",
+            "bearing",
+            "occupancy_status",
+        ],
+        # Order must match transform_fact_stop_arrival's arguments.
+        schedule_columns={
+            "stop_times": ["trip_id", "stop_sequence", "stop_id", "arrival_time"],
+            "stops": ["stop_id", "stop_lat", "stop_lon"],
+        },
+        transform=transform_fact_stop_arrival,
     )
 
 

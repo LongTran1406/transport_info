@@ -9,6 +9,8 @@ from airflow.operators.python import PythonOperator
 from module.silver_realtime_transformation import transform_silver_realtime
 from module.gold_transformation import (
     build_gold_route_daily_trips,
+    build_gold_fact_trip,
+    build_gold_fact_stop_arrival,
     build_gold_route_daily_occupancy,
     build_gold_route_daily_delay,
 )
@@ -59,10 +61,24 @@ with DAG(
         pool="heavy_tasks",
     )
 
+    gold_fact_trip_task = PythonOperator(
+        task_id="gold_fact_trip",
+        python_callable=build_gold_fact_trip,
+        pool="heavy_tasks",
+    )
+
+    gold_fact_stop_arrival_task = PythonOperator(
+        task_id="gold_fact_stop_arrival",
+        python_callable=build_gold_fact_stop_arrival,
+        pool="heavy_tasks",
+    )
+
     # Each Gold task needs only Silver to succeed, so one Gold failure does
-    # not stop the other two. If Silver fails, no Gold task runs.
+    # not stop the others. If Silver fails, no Gold task runs.
     silver_realtime_transformation_task >> [
         gold_route_daily_trips_task,
         gold_route_daily_occupancy_task,
         gold_route_daily_delay_task,
+        gold_fact_trip_task,
+        gold_fact_stop_arrival_task,
     ]
