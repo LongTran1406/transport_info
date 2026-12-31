@@ -143,14 +143,12 @@ def transform_ml_training_set(
         "trip_id",
         "stop_sequence",
         "stop_id",
-        "arrival_time",
+        scheduled_arrival_utc(service_date).alias("scheduled_arrival_ts"),
     ).join(
         stops_df.select("stop_id", "stop_lat", "stop_lon"),
         on="stop_id",
         how="inner",
-    ).with_columns(
-        scheduled_arrival_utc(service_date).alias("scheduled_arrival_ts")
-    ).drop("arrival_time")
+    )
 
     # Stop 1's scheduled time is when the trip is due to start.
     trip_starts_df = trip_stops_df.filter(

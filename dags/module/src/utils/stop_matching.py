@@ -14,16 +14,28 @@ EARTH_RADIUS_M = 6_371_000
 # Metres in one degree of latitude (and of longitude at the equator).
 METRES_PER_DEGREE = 111_320
 
+SECONDS_PER_DAY = 24 * 60 * 60
+
 
 def scheduled_arrival_utc(service_date: date) -> pl.Expr:
     """
-    Turn the arrival_time text of a stop_times row into a UTC timestamp on
-    one service day.
+    Turn the arrival_time text of stop_times rows into UTC timestamps, for
+    trips whose start_date in the live feed is service_date.
 
     arrival_time counts from the start of the service day, and its hours can
     be 24 or more for trips that run past midnight, so it cannot be read as
     a time of day. Instead: service day midnight in Sydney + those seconds,
-    then converted to UTC to match the readings' timestamp. On the two
+    then converted to UTC to match the readings' timestamp.
+
+    Trips that START after midnight need one more step. The timetable puts
+    them at the end of the previous day (first stop at "24:06:00"), but the
+    live feed gives them the new calendar date as start_date (start_time
+    "00:06:00"). Their start_date already includes the extra day, so 24
+    hours are taken off the whole trip. A trip that starts before midnight
+    and runs past it keeps its own date in the feed and is not changed.
+
+    The start of a trip is its earliest arrival_time, so use this on rows
+    that have trip_id and still include the trip's first stop. On the two
     daylight-saving change days a time in the skipped or repeated hour can
     be off by an hour; such times are rare and are left as they are.
 
@@ -31,7 +43,11 @@ def scheduled_arrival_utc(service_date: date) -> pl.Expr:
         service_date 2026-12-05, arrival_time "23:57:00"
         -> 2026-12-05 12:57:00 UTC
         service_date 2026-12-05, arrival_time "25:10:00"
-        -> 2026-12-05 14:10:00 UTC (01:10 on 6 Dec in Sydney)
+        -> 2026-12-05 14:10:00 UTC (01:10 on 6 Dec in Sydney), if the
+           trip started before midnight
+        service_date 2026-12-06, arrival_time "24:10:00", on a trip whose
+        first stop is at "24:06:00"
+        -> 2026-12-05 13:10:00 UTC (00:10 on 6 Dec in Sydney)
     """
 
     time_parts = pl.col("arrival_time").str.split(":")
@@ -41,6 +57,16 @@ def scheduled_arrival_utc(service_date: date) -> pl.Expr:
         + time_parts.list.get(1).cast(pl.Int64) * 60
         + time_parts.list.get(2).cast(pl.Int64)
     )
+
+    # Trips that start after midnight: take off the day that start_date
+    # already includes.
+    starts_after_midnight = (
+        arrival_seconds.min().over("trip_id") >= SECONDS_PER_DAY
+    )
+
+    arrival_seconds = pl.when(
+        starts_after_midnight
+    ).then(arrival_seconds - SECONDS_PER_DAY).otherwise(arrival_seconds)
 
     return (
         pl.lit(service_date).cast(pl.Datetime("us"))
@@ -242,7 +268,8 @@ def match_stop_arrivals(
     # 2. STOPS OF THOSE TRIPS, WITH LOCATION AND SCHEDULED ARRIVAL
     # --------------------------------------------------
 
-    # Only trips seen on the road.
+    # Only trips seen on the road. The scheduled arrival is worked out here,
+    # while every trip still has its first stop.
     trip_stops_df = stop_times_df.filter(
         pl.col("trip_id").is_in(trip_ids.implode())
         & pl.col("arrival_time").is_not_null()
@@ -250,7 +277,7 @@ def match_stop_arrivals(
         "trip_id",
         "stop_sequence",
         "stop_id",
-        "arrival_time",
+        scheduled_arrival_utc(service_date).alias("scheduled_arrival_ts"),
     )
 
     trip_stops_df = trip_stops_df.join(
@@ -283,10 +310,6 @@ def match_stop_arrivals(
     # Not the first stop: the bus waits there before leaving, so the
     # closest reading is not its arrival.
     trip_stops_df = trip_stops_df.filter(pl.col("stop_sequence") > 1)
-
-    trip_stops_df = trip_stops_df.with_columns(
-        scheduled_arrival_utc(service_date).alias("scheduled_arrival_ts")
-    ).drop("arrival_time")
 
     logger.info(
         "match_stop_arrivals: %d scheduled stop arrivals to match",
