@@ -1,4 +1,4 @@
-"""Gold transformation: daily per-route tables for BI."""
+"""Gold transformation: daily per-route tables and star schema for BI."""
 
 import os
 import io
@@ -8,8 +8,12 @@ from typing import Callable
 
 import polars as pl
 from minio import Minio
+from minio.error import S3Error
 from airflow.operators.python import get_current_context
 
+from module.src.gold.dim_route import transform_dim_route
+from module.src.gold.dim_stop import transform_dim_stop
+from module.src.gold.dim_date import transform_dim_date
 from module.src.gold.route_daily_trips import transform_route_daily_trips
 from module.src.gold.route_daily_occupancy import transform_route_daily_occupancy
 from module.src.gold.route_daily_delay import transform_route_daily_delay
@@ -34,6 +38,10 @@ SILVER_BUCKET = "silver"
 GOLD_BUCKET = "gold"
 VEHICLE_POSITIONS_PREFIX = "gtfs/realtime/vehicle_positions/"
 SCHEDULE_PREFIX = "gtfs/schedule/"
+
+# Days covered by dim_date. Extend the last day before 2031.
+DIM_DATE_FIRST_DAY = date(2026, 1, 1)
+DIM_DATE_LAST_DAY = date(2030, 12, 31)
 
 
 def write_parquet_to_minio(
@@ -431,3 +439,118 @@ def build_gold_route_daily_delay() -> None:
         },
         transform=transform_route_daily_delay,
     )
+
+
+def read_existing_dimension(table_name: str) -> pl.DataFrame | None:
+    """
+    Read the Gold dimension written by the previous run.
+
+    Returns None only if the file does not exist yet (first run). Any other
+    error is raised: treating it as a first run would rebuild the dimension
+    without the routes or stops that have left the timetable.
+    """
+
+    try:
+        return read_parquet_from_minio(
+            GOLD_BUCKET,
+            f"{table_name}/{table_name}.parquet",
+        )
+
+    except S3Error as error:
+
+        if error.code == "NoSuchKey":
+            logger.info("%s: no existing file, first run.", table_name)
+            return None
+
+        raise
+
+
+def build_gold_dimensions() -> None:
+    """
+    Airflow task: rebuild gold dim_route, dim_stop and dim_date.
+
+    Runs once a day, after the Silver schedule task. Each dimension is one
+    file that is overwritten every run, e.g.
+    s3://gold/dim_route/dim_route.parquet.
+
+    It always uses the newest Silver schedule, not the one of the day being
+    run. Otherwise, re-running an old day would put old names back.
+
+    On failure the error is logged and raised. Nothing is deleted, so the
+    files from the previous run stay in place.
+    """
+
+    try:
+        # --------------------------------------------------
+        # 1. READ THE NEWEST SILVER SCHEDULE
+        # --------------------------------------------------
+
+        schedule_run_id = select_schedule_run_id(
+            minio_client,
+            SILVER_BUCKET,
+            SCHEDULE_PREFIX,
+            datetime.now(timezone.utc),
+        )
+
+        logger.info("Selected Silver schedule run_id: %s", schedule_run_id)
+
+        # Example:
+        # gtfs/schedule/run_id=20261204_100000/
+        schedule_folder = f"{SCHEDULE_PREFIX}run_id={schedule_run_id}/"
+
+        routes_df = read_parquet_from_minio(
+            SILVER_BUCKET, f"{schedule_folder}routes.parquet"
+        )
+        agency_df = read_parquet_from_minio(
+            SILVER_BUCKET, f"{schedule_folder}agency.parquet"
+        )
+        stops_df = read_parquet_from_minio(
+            SILVER_BUCKET, f"{schedule_folder}stops.parquet"
+        )
+
+        # --------------------------------------------------
+        # 2. BUILD ALL THREE BEFORE WRITING ANY
+        # --------------------------------------------------
+
+        dimensions = {
+            "dim_route": transform_dim_route(
+                routes_df,
+                agency_df,
+                read_existing_dimension("dim_route"),
+            ),
+            "dim_stop": transform_dim_stop(
+                stops_df,
+                read_existing_dimension("dim_stop"),
+            ),
+            "dim_date": transform_dim_date(
+                DIM_DATE_FIRST_DAY,
+                DIM_DATE_LAST_DAY,
+            ),
+        }
+
+        # --------------------------------------------------
+        # 3. WRITE AND VERIFY
+        # --------------------------------------------------
+
+        updated_at = datetime.now(timezone.utc)
+
+        for table_name, dim_df in dimensions.items():
+
+            # Example: dim_route/dim_route.parquet
+            object_name = f"{table_name}/{table_name}.parquet"
+
+            write_parquet_to_minio(
+                dim_df.with_columns(pl.lit(updated_at).alias("updated_at")),
+                GOLD_BUCKET,
+                object_name,
+            )
+
+            minio_client.stat_object(GOLD_BUCKET, object_name)
+
+            logger.info("Verified s3://%s/%s", GOLD_BUCKET, object_name)
+
+    except Exception:
+
+        logger.exception("Gold dimensions failed.")
+
+        raise

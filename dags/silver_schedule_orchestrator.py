@@ -1,4 +1,4 @@
-"""Airflow DAG for silver schedule transformation."""
+"""Airflow DAG for silver schedule transformation and Gold dimensions."""
 
 import os
 from datetime import timedelta
@@ -7,6 +7,7 @@ from airflow import DAG
 from airflow.operators.python import PythonOperator
 
 from module.silver_schedule_transformation import transform_silver_schedule
+from module.gold_transformation import build_gold_dimensions
 
 with DAG(
     "silver_schedule_transformation",
@@ -29,3 +30,12 @@ with DAG(
         task_id="silver_schedule_transformation",
         python_callable=transform_silver_schedule,
     )
+
+    gold_dimensions_task = PythonOperator(
+        task_id="gold_dimensions",
+        python_callable=build_gold_dimensions,
+    )
+
+    # The dimensions are built from the schedule tables Silver just wrote.
+    # If Silver fails, they keep yesterday's values.
+    silver_schedule_transformation_task >> gold_dimensions_task
