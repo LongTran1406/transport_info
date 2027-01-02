@@ -1,0 +1,6 @@
+polars
+ipykernel
+matplotlib
+scikit-learn
+mlflow
+lightgbm
