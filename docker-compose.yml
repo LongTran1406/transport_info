@@ -72,13 +72,65 @@ services:
           echo "Waiting for S3 API..."
           sleep 2
         done
-        for bucket in bronze silver quarantine gold; do
+        for bucket in bronze silver quarantine gold models; do
           mcli mb --ignore-existing "local/$$bucket"
         done
+        # models is left out on purpose: the live model must never expire.
         for bucket in bronze silver quarantine gold; do
+          # Remove the old rule first, or every start adds another copy.
+          mcli ilm rule rm --all --force "local/$$bucket" 2>/dev/null
           mcli ilm rule add "local/$$bucket" --expire-days 30
         done
         echo "Bucket setup completed."
+
+  # Creates the mlflow database the first time. Does nothing if it exists.
+  create-mlflow-db:
+    image: postgres:16
+    depends_on:
+      - postgres
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: airflow
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        until pg_isready -q; do
+          sleep 2
+        done
+        if [ "$$(psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'mlflow'")" != "1" ]; then
+          createdb mlflow
+        fi
+
+  # Keeps every trained model: versions and scores in Postgres, files in the
+  # models bucket. The "champion" alias marks the live version.
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.19.0-full
+    restart: unless-stopped
+    depends_on:
+      create-mlflow-db:
+        condition: service_completed_successfully
+      create-buckets:
+        condition: service_completed_successfully
+    environment:
+      MLFLOW_BACKEND_STORE_URI: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres/mlflow
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      # Background jobs we don't use. Off to save memory.
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+    ports:
+      - "127.0.0.1:5000:5000"
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --workers 1
+      --artifacts-destination s3://models
+      --allowed-hosts mlflow:5000,localhost:5000,127.0.0.1:5000
+    mem_limit: 1g
 
   bronze-realtime-poller:
     image: ttlong1406/sti-poller:v1
